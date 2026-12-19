@@ -1,0 +1,57 @@
+name: probe-llm
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: 探针：网关与官方 API 可达性
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+          DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
+        run: |
+          python - <<'PY'
+          import os, json, time, socket, urllib.request, urllib.error
+          base = os.environ.get("DEEPSEEK_BASE_URL", "").rstrip("/")
+          host = base.split("//", 1)[-1].split("/")[0]
+          print("HOST", host)
+          try:
+              print("DNS", socket.getaddrinfo(host, 443)[0][4])
+          except Exception as e:
+              print("DNS ERR", str(e)[:120])
+          body = json.dumps({"model": os.environ.get("DEEPSEEK_MODEL", "DeepSeek-V4.1-Flash"),
+                             "messages": [{"role": "user", "content": "回复ok"}], "max_tokens": 4, "temperature": 0}).encode()
+          variants = [
+              ("plain", {}),
+              ("browserUA", {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}),
+              ("browserUA+accept", {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+                                     "Accept": "application/json", "Accept-Language": "zh-CN,zh;q=0.9", "Connection": "close"}),
+          ]
+          for name, extra in variants:
+              t = time.time()
+              hdr = {"Authorization": "Bearer " + os.environ.get("DEEPSEEK_API_KEY", ""), "Content-Type": "application/json"}
+              hdr.update(extra)
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", data=body, headers=hdr), timeout=25)
+                  print("gw", name, r.status, r.read()[:160].decode("utf-8", "ignore"), f"{time.time()-t:.1f}s")
+                  break
+              except urllib.error.HTTPError as e:
+                  print("gw", name, "HTTP", e.code, e.read()[:160].decode("utf-8", "ignore"), f"{time.time()-t:.1f}s")
+              except Exception as e:
+                  print("gw", name, "ERR", type(e).__name__, str(e)[:120], f"{time.time()-t:.1f}s")
+          for name, url in [("official-models", "https://api.deepseek.com/models"), ("official-chat", "https://api.deepseek.com/chat/completions")]:
+              t = time.time()
+              try:
+                  data = None if url.endswith("/models") else body
+                  req = urllib.request.Request(url, data=data, headers={"Authorization": "Bearer sk-invalid", "Content-Type": "application/json", "User-Agent": "curl/8.0"})
+                  r = urllib.request.urlopen(req, timeout=25)
+                  print(name, r.status, r.read()[:160].decode("utf-8", "ignore"), f"{time.time()-t:.1f}s")
+              except urllib.error.HTTPError as e:
+                  print(name, "HTTP", e.code, e.read()[:160].decode("utf-8", "ignore"), f"{time.time()-t:.1f}s")
+              except Exception as e:
+                  print(name, "ERR", type(e).__name__, str(e)[:120], f"{time.time()-t:.1f}s")
+          PY
