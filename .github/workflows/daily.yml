@@ -4,7 +4,12 @@ on:
   schedule:
     - cron: "30 10 * * 1-5"   # 北京时间 周一至周五 18:30（盘后更新 + 飞书推送）
     - cron: "5 16 * * 1-5"    # 北京时间 周二至周六 00:05（次日凌晨刷新前一交易日，不推飞书）
-  workflow_dispatch: {}        # 手动触发（默认不推飞书，用于验证）
+  workflow_dispatch:
+    inputs:
+      no_llm:
+        description: "本次跳过 DeepSeek 语义打分（仅词典规则，手动验证用）"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -96,6 +101,7 @@ jobs:
         run: |
           FLAGS="--no-push"
           if [ "${{ github.event.schedule }}" = "30 10 * * 1-5" ]; then FLAGS=""; fi
+          if [ "${{ inputs.no_llm }}" = "true" ]; then FLAGS="$FLAGS --no-llm"; fi
           python -X utf8 run_daily.py $FLAGS
           cp -f output/dashboard.html index.html
 
