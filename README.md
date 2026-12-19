@@ -10,6 +10,7 @@
 | 看今日评分（事件驱动 / 趋势+事件）、2025 回测、买卖策略、历史战绩、全市场打分 | 浏览器打开 `output/dashboard.html` |
 | 每天收盘后自动跑并推到飞书 | 已配云端定时任务（周一至周五 18:30），无需手动，同时覆盖发布线上链接 |
 | 次日凌晨刷新、早上看到最新 | 已配云端定时任务（周二至周六 00:05，`run_daily.py --no-push` → `publish_sync.py` → 覆盖发布），补晚间公告/资讯，重算前一交易日推荐，不推飞书、同一天不重复记账 |
+| GitHub 动态站（云端自动跑，不依赖本机） | `https://1278943518.github.io/news-factor-lab/`，仓库 `1278943518/news-factor-lab`：GitHub Actions 北京时间 周一至五 18:30（推飞书）与 周二至六 00:05（不推）跑 `run_daily.py`，页面提交 main 由 Pages 发布，账本库以单提交 force-push 存在 `state` 分支（防仓库膨胀）；未配置 `DEEPSEEK_OFFICIAL_KEY` 时自动 `--no-llm`（词典规则），配置官方 DeepSeek key 后自动启用语义打分（国内网关 `chat.tianhe-tech.com` 对 GitHub runner 不可达） |
 | 手动跑一次每日流程 | `python -X utf8 run_daily.py`（`--dry-push` 只打印、`--no-push` 不推送、`--force` 强制跑） |
 | 重跑 2025 回测 | `python backtest/engine_bt.py` → `output/backtest.json`；`python backtest/summary.py` → `docs/策略与回测说明.md` |
 | 只重建看板（不联网） | `python backtest/rebuild_view.py` |
