@@ -49,13 +49,23 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
           DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
+          DEEPSEEK_OFFICIAL_KEY: ${{ secrets.DEEPSEEK_OFFICIAL_KEY }}
+          DEEPSEEK_OFFICIAL_MODEL: ${{ secrets.DEEPSEEK_OFFICIAL_MODEL }}
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
         run: |
           mkdir -p ~/.workbuddy/secrets
+          # 语义打分通道：优先用官方 DeepSeek（api.deepseek.com，海外可达）；未配置则本次关闭 LLM
+          if [ -n "${DEEPSEEK_OFFICIAL_KEY}" ]; then
+            OKEY="${DEEPSEEK_OFFICIAL_KEY}"; OBASE="https://api.deepseek.com"; OMODEL="${DEEPSEEK_OFFICIAL_MODEL:-deepseek-chat}"
+            echo "语义打分通道：官方 api.deepseek.com"
+          else
+            OKEY="${DEEPSEEK_API_KEY}"; OBASE="${DEEPSEEK_BASE_URL}"; OMODEL="${DEEPSEEK_MODEL}"
+            echo "语义打分通道：未配置 DEEPSEEK_OFFICIAL_KEY，本次用词典规则（--no-llm）"
+          fi
           cat > ~/.workbuddy/secrets/deepseek.env <<EOF
-          DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
-          DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL}
-          DEEPSEEK_MODEL=${DEEPSEEK_MODEL}
+          DEEPSEEK_API_KEY=${OKEY}
+          DEEPSEEK_BASE_URL=${OBASE}
+          DEEPSEEK_MODEL=${OMODEL}
           EOF
           cat > ~/.workbuddy/secrets/feishu.env <<EOF
           FEISHU_WEBHOOK=${FEISHU_WEBHOOK}
@@ -66,6 +76,8 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
           DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
+          DEEPSEEK_OFFICIAL_KEY: ${{ secrets.DEEPSEEK_OFFICIAL_KEY }}
+          DEEPSEEK_OFFICIAL_MODEL: ${{ secrets.DEEPSEEK_OFFICIAL_MODEL }}
         run: |
           python - <<'PY'
           import os, json, time, urllib.request
@@ -80,28 +92,29 @@ jobs:
           chk("东财行情", "https://push2.eastmoney.com/api/qt/stock/get?secid=1.600519&fields=f43,f57")
           chk("东财公告", "https://np-anotice-stock.eastmoney.com/api/security/ann?page_size=5&page_index=1&ann_type=A&client_source=web&stock_list=600519&f_node=0&s_node=0",
               {"User-Agent": "Mozilla/5.0", "Referer": "https://data.eastmoney.com/"})
-          base = os.environ.get("DEEPSEEK_BASE_URL", "").rstrip("/")
-          t = time.time()
-          try:
-              body = json.dumps({"model": os.environ.get("DEEPSEEK_MODEL", "DeepSeek-V4.1-Flash"),
-                                 "messages": [{"role": "user", "content": "回复ok"}], "max_tokens": 4, "temperature": 0}).encode()
-              r = urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", data=body, headers={
-                  "Authorization": "Bearer " + os.environ.get("DEEPSEEK_API_KEY", ""), "Content-Type": "application/json"}), timeout=30)
-              print("DeepSeek chat", r.status, r.read()[:140].decode("utf-8", "ignore"), f"{time.time()-t:.1f}s")
-          except Exception as e:
-              print("DeepSeek chat ERR", str(e)[:140], f"{time.time()-t:.1f}s")
+          if os.environ.get("DEEPSEEK_OFFICIAL_KEY"):
+              t = time.time()
+              try:
+                  body = json.dumps({"model": os.environ.get("DEEPSEEK_OFFICIAL_MODEL") or "deepseek-chat",
+                                     "messages": [{"role": "user", "content": "回复ok"}], "max_tokens": 4, "temperature": 0}).encode()
+                  r = urllib.request.urlopen(urllib.request.Request("https://api.deepseek.com/chat/completions", data=body, headers={
+                      "Authorization": "Bearer " + os.environ["DEEPSEEK_OFFICIAL_KEY"], "Content-Type": "application/json"}), timeout=30)
+                  print("DeepSeek chat", r.status, r.read()[:140].decode("utf-8", "ignore"), f"{time.time()-t:.1f}s")
+              except Exception as e:
+                  print("DeepSeek chat ERR", str(e)[:140], f"{time.time()-t:.1f}s")
+          else:
+              print("语义打分预检：未配置 DEEPSEEK_OFFICIAL_KEY，跳过 chat 预检（本次将用词典规则）")
           PY
 
       - name: 抓取 → 打分 → 选股 → 结算 → 建看板
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
-          DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
         run: |
           FLAGS="--no-push"
           if [ "${{ github.event.schedule }}" = "30 10 * * 1-5" ]; then FLAGS=""; fi
           if [ "${{ inputs.no_llm }}" = "true" ]; then FLAGS="$FLAGS --no-llm"; fi
+          if [ -z "${{ secrets.DEEPSEEK_OFFICIAL_KEY }}" ]; then FLAGS="$FLAGS --no-llm"; fi
+          echo "run_daily.py $FLAGS"
           python -X utf8 run_daily.py $FLAGS
           cp -f output/dashboard.html index.html
 
