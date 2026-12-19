@@ -10,6 +10,10 @@ on:
         description: "本次跳过 DeepSeek 语义打分（仅词典规则，手动验证用）"
         type: boolean
         default: false
+      push:
+        description: "手动触发时也推送飞书（默认不推）"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -112,6 +116,7 @@ jobs:
         run: |
           FLAGS="--no-push"
           if [ "${{ github.event.schedule }}" = "30 10 * * 1-5" ]; then FLAGS=""; fi
+          if [ "${{ inputs.push }}" = "true" ]; then FLAGS=""; fi
           if [ "${{ inputs.no_llm }}" = "true" ]; then FLAGS="$FLAGS --no-llm"; fi
           if [ -z "${{ secrets.DEEPSEEK_OFFICIAL_KEY }}" ]; then FLAGS="$FLAGS --no-llm"; fi
           echo "run_daily.py $FLAGS"
