@@ -1,0 +1,11 @@
+# 数据与大文件不入库（状态库 data/wb.sqlite 走 state 分支单提交持久化）
+data/wb.sqlite
+data/bt.sqlite*
+data/*.bak*
+output/
+logs/
+*.bak
+*.bak.*
+__pycache__/
+*.pyc
+.venv/

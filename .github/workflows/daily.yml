@@ -1,0 +1,124 @@
+name: 每日更新（A股新闻因子工作台）
+
+on:
+  schedule:
+    - cron: "30 10 * * 1-5"   # 北京时间 周一至周五 18:30（盘后更新 + 飞书推送）
+    - cron: "5 16 * * 1-5"    # 北京时间 周二至周六 00:05（次日凌晨刷新前一交易日，不推飞书）
+  workflow_dispatch: {}        # 手动触发（默认不推飞书，用于验证）
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nfl-daily
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 恢复状态库（state 分支，单提交持久化）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data
+          if curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/${{ github.repository }}/contents/data/wb.sqlite?ref=state" -o data/wb.sqlite; then
+            echo "已恢复状态库 $(stat -c%s data/wb.sqlite) bytes"
+          else
+            rm -f data/wb.sqlite
+            echo "尚无 state 分支，空库启动"
+          fi
+
+      - name: 写入密钥
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+          DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+        run: |
+          mkdir -p ~/.workbuddy/secrets
+          cat > ~/.workbuddy/secrets/deepseek.env <<EOF
+          DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+          DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL}
+          DEEPSEEK_MODEL=${DEEPSEEK_MODEL}
+          EOF
+          cat > ~/.workbuddy/secrets/feishu.env <<EOF
+          FEISHU_WEBHOOK=${FEISHU_WEBHOOK}
+          EOF
+
+      - name: 数据源连通性预检
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+        run: |
+          python - <<'PY'
+          import os, urllib.request
+          def chk(name, url, hdr=None):
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(url, headers=hdr or {"User-Agent": "Mozilla/5.0"}), timeout=15)
+                  print(name, r.status, len(r.read()))
+              except Exception as e:
+                  print(name, "ERR", str(e)[:140])
+          chk("腾讯日K", "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600519,day,,,5,qfq")
+          chk("东财行情", "https://push2.eastmoney.com/api/qt/stock/get?secid=1.600519&fields=f43,f57")
+          chk("东财公告", "https://np-anotice-stock.eastmoney.com/api/security/ann?page_size=5&page_index=1&ann_type=A&client_source=web&stock_list=600519&f_node=0&s_node=0",
+              {"User-Agent": "Mozilla/5.0", "Referer": "https://data.eastmoney.com/"})
+          base = os.environ.get("DEEPSEEK_BASE_URL", "").rstrip("/")
+          try:
+              r = urllib.request.urlopen(urllib.request.Request(base + "/models",
+                  headers={"Authorization": "Bearer " + os.environ.get("DEEPSEEK_API_KEY", "")}), timeout=20)
+              print("DeepSeek /models", r.status, len(r.read()))
+          except Exception as e:
+              print("DeepSeek /models", "ERR", str(e)[:140])
+          PY
+
+      - name: 抓取 → 打分 → 选股 → 结算 → 建看板
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+          DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+        run: |
+          FLAGS="--no-push"
+          if [ "${{ github.event.schedule }}" = "30 10 * * 1-5" ]; then FLAGS=""; fi
+          python -X utf8 run_daily.py $FLAGS
+          cp -f output/dashboard.html index.html
+
+      - name: 提交页面
+        run: |
+          git config user.name "wb-data-bot"
+          git config user.email "wb-data-bot@users.noreply.github.com"
+          git add index.html
+          if git diff --cached --quiet; then
+            echo "页面无变化"
+          else
+            git commit -m "chore: 每日更新 $(date -u +'%Y-%m-%dT%H:%MZ')"
+            git pull --rebase -q origin main || true
+            git push
+          fi
+
+      - name: 状态库存回 state 分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -s data/wb.sqlite ]; then echo "无状态库，跳过"; exit 0; fi
+          rm -rf /tmp/st && mkdir -p /tmp/st/data && cp data/wb.sqlite /tmp/st/data/wb.sqlite
+          cd /tmp/st
+          git init -q -b state
+          git config user.name "wb-data-bot"
+          git config user.email "wb-data-bot@users.noreply.github.com"
+          git add data/wb.sqlite
+          git commit -qm "state $(date -u +'%Y-%m-%dT%H:%MZ')"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git push -f -q origin state
+          echo "state 已更新 $(stat -c%s data/wb.sqlite) bytes"
